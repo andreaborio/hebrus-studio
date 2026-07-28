@@ -28,6 +28,11 @@ function destination(model: CatalogModel, variantId: string, outputFile: string)
   return `~/.dsbox/models/${repository}/${model.revision}/bundle-${variantId}/${relativeOutput}`;
 }
 
+function formatContextTokens(tokens: number | null | undefined): string {
+  if (!tokens) return "N/A";
+  return tokens % 1024 === 0 ? `${tokens / 1024}K` : tokens.toLocaleString();
+}
+
 export function ModelDownloadDialog({
   model,
   totalMemoryBytes,
@@ -110,12 +115,18 @@ export function ModelDownloadDialog({
               <Surface className="model-download-dialog__variant-list" bordered radius="md" padding="none" role="radiogroup" aria-label="Model versions">
                 {displayedVariants.map((variant, variantIndex) => {
                   const isDefault = variant.id === defaultVariant?.id;
+                  const isBeta = variant.status === "beta";
                   return (
                     <MenuRow
                       key={variant.id}
                       label={variant.label}
                       description={`${formatBytes(variant.totalBytes, 1)} · ${variant.files.length === 1 ? "single GGUF" : `${variant.files.length} shards`}`}
-                      trailing={isDefault ? <Badge tone="accent">Best match</Badge> : undefined}
+                      trailing={isDefault || isBeta ? (
+                        <span className="model-download-dialog__variant-badges">
+                          {isDefault && <Badge tone="accent">Best match</Badge>}
+                          {isBeta && <Badge tone="advisory">Beta</Badge>}
+                        </span>
+                      ) : undefined}
                       selected={variant.id === selected.id}
                       selectionMode="radio"
                       tabIndex={variant.id === selected.id ? 0 : -1}
@@ -144,6 +155,16 @@ export function ModelDownloadDialog({
             </section>
           )}
 
+          {selected.status === "beta" && (
+            <InlineNotice
+              tone="advisory"
+              title={`Beta · validated through ${formatContextTokens(selected.qualifiedContextTokens)}`}
+              icon={<TriangleAlert size={17} />}
+            >
+              Q2_K_XL is available for testing, but its 262K context endpoint is not yet qualified. Affine4 remains the recommended version.
+            </InlineNotice>
+          )}
+
           <InlineNotice
             tone={performanceTone}
             title={assessment.performance.label}
@@ -160,6 +181,7 @@ export function ModelDownloadDialog({
             <div><dt>Download</dt><dd>{formatBytes(selected.totalBytes, 1)}</dd></div>
             <div><dt>Free space</dt><dd>{diskFreeBytes > 0 ? formatBytes(diskFreeBytes, 1) : "Checking…"}</dd></div>
             <div><dt>Files</dt><dd>{selected.files.length === 1 ? "1 GGUF" : `${selected.files.length} GGUF shards`}</dd></div>
+            {selected.status && <div><dt>Status</dt><dd>{selected.status === "beta" ? "Beta" : selected.status === "stable" ? "Stable" : "Experimental"}</dd></div>}
             {artifactFormatLabel && <div><dt>Format</dt><dd>{artifactFormatLabel}</dd></div>}
             <div><dt>Revision</dt><dd>{model.revision.slice(0, 12)}</dd></div>
             <div className="model-download-dialog__destination"><dt>Destination</dt><dd title={destination(model, selected.id, selected.outputFile)}>{destination(model, selected.id, selected.outputFile)}</dd></div>

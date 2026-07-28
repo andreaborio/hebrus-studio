@@ -8,8 +8,10 @@ import {
   DS4_GLM52_EXPERT_STORE_BYTES,
   DS4_GLM52_NATIVE_TENSOR_COUNT,
   DS4_GLM52_NATIVE_TENSOR_SIGNATURE,
+  DS4_QWEN35MOE_AFFINE4_EXPERT_STORE_BYTES,
   DS4_QWEN35MOE_EXPERT_STORE_BYTES,
   DS4_QWEN35MOE_NATIVE_TENSOR_COUNT,
+  DS4_QWEN35MOE_Q2_K_XL_EXPERT_STORE_BYTES,
   DS4_QWEN35MOE_TENSOR_SIGNATURE,
   DS4_QWEN35MOE_NATIVE_TENSOR_SIGNATURE,
   inspectDs4Gguf
@@ -272,6 +274,21 @@ describe("DS4 GGUF compatibility inspection", () => {
     expect(DS4_QWEN35MOE_TENSOR_SIGNATURE).toHaveLength(733);
     expect(DS4_QWEN35MOE_NATIVE_TENSOR_SIGNATURE).toHaveLength(613);
     expect(DS4_QWEN35MOE_EXPERT_STORE_BYTES).toBe(18_119_405_568);
+    expect(DS4_QWEN35MOE_AFFINE4_EXPERT_STORE_BYTES).toBe(18_119_405_568);
+  });
+
+  it("recognizes the pinned Qwen3.6 Q2_K_XL ExpertMajor v2 header", async () => {
+    const result = await inspect(createDs4QwenGgufFixture({ profile: "q2-k-xl" }));
+
+    expect(result).toMatchObject({
+      compatible: true,
+      ggufVersion: 3,
+      tensorCount: DS4_QWEN35MOE_NATIVE_TENSOR_COUNT,
+      architecture: "qwen35moe",
+      artifactFormat: "ds4-expert-major-v2",
+      reason: null
+    });
+    expect(DS4_QWEN35MOE_Q2_K_XL_EXPERT_STORE_BYTES).toBe(10_527_715_328);
   });
 
   it("rejects the retired Qwen ExpertMajor v2 GGML/Q4 payload", async () => {
@@ -283,7 +300,34 @@ describe("DS4 GGUF compatibility inspection", () => {
       code: "missing_tensor_signature",
       invalidKeys: ["ds4.expert_major.v2"]
     });
-    expect(result.reason?.message).toContain("MLX affine4/group-64");
+    expect(result.reason?.message).toContain("MLX Affine4/group-64");
+  });
+
+  it("rejects a Qwen Q2_K_XL store with a malformed routed descriptor", async () => {
+    const result = await inspect(createDs4QwenGgufFixture({
+      profile: "q2-k-xl",
+      invalidStoreManifest: true
+    }));
+
+    expect(result.compatible).toBe(false);
+    expect(result.reason).toMatchObject({
+      code: "missing_tensor_signature",
+      invalidKeys: ["ds4.expert_major.v2"]
+    });
+    expect(result.reason?.message).toContain("Q2_K_XL");
+  });
+
+  it("rejects Affine4 tokenizer metadata crossed onto the Q2_K_XL profile", async () => {
+    const result = await inspect(createDs4QwenGgufFixture({
+      profile: "q2-k-xl",
+      paddingTokenId: 248_044
+    }));
+
+    expect(result.compatible).toBe(false);
+    expect(result.reason).toMatchObject({
+      code: "invalid_metadata_type",
+      invalidKeys: ["tokenizer.ggml.padding_token_id"]
+    });
   });
 
   it("rejects the legacy Qwen ExpertMajor v1 tensor contract", async () => {

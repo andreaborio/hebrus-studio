@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { ModelCatalog } from "../server/catalog.js";
 
 const publishedQwenManifest = JSON.parse(readFileSync(
-  new URL("./fixtures/qwen-dsbox-manifest-7bf9c3f.json", import.meta.url),
+  new URL("./fixtures/qwen-dsbox-manifest-bdb363e.json", import.meta.url),
   "utf8"
 ));
 
@@ -45,18 +45,20 @@ afterEach(() => {
 
 describe("Hugging Face model catalog", () => {
   it("accepts the exact published Qwen manifest at its immutable revision", async () => {
-    const repository = "andreaborio/Qwen3.6-35B-A3B-DS4-GGUF";
-    const revision = "7bf9c3f7f6136aeb2599d75ee61c0cc2f18e2b02";
-    const runtimeCommit = "73a332fef82a0bcdd567d17e0de17aa004cad85d";
+    const repository = "andreaborio/Qwen3.6-35B-A3B-Hebrus-GGUF";
+    const revision = "bdb363efaeb227bfd702c9145cb224fffa456891";
+    const runtimeCommit = "42e2fec2a7dbb14a42e7a5612dfec00e33d443ca";
     const modelFile = "Qwen3.6-35B-A3B-DS4-ExpertMajor-v2-MLX-Affine4-G64.gguf";
+    const q2File = "Qwen3.6-35B-A3B-DS4-ExpertMajor-v2-Q2_K_XL.gguf";
     const sizeBytes = 20_808_566_880;
+    const q2SizeBytes = 12_290_632_032;
     const sha256 = "dd17266185833a9f05531ce366fd7284ddca1ed64aa3dcf06e321e8c72c9ea3d";
+    const q2Sha256 = "30c22f70aff0f05986b517ee4ad8fef554a1b5aab6971c9ca09f999566d30143";
     const requested: string[] = [];
 
-    expect(publishedQwenManifest).toEqual({
+    expect(publishedQwenManifest).toMatchObject({
       schemaVersion: 1,
-      name: "Qwen3.6-35B-A3B Hebrus ExpertMajor v2 MLX Affine4 G64",
-      description: "Stable single-file Hebrus ExpertMajor v2 MLX-affine Qwen3.6-35B-A3B artifact for resident or SSD-streamed Metal inference on Apple Silicon.",
+      name: "Qwen3.6-35B-A3B Hebrus ExpertMajor v2",
       status: "stable",
       recommended: true,
       modelId: "qwen3.6-35b-a3b",
@@ -78,9 +80,27 @@ describe("Hugging Face model catalog", () => {
           tensor: "ds4.expert_major.v2",
           requiresRuntime: "andreaborio/hebrus",
           storage: "mlx-affine4",
-          groupSize: 64
+          groupSize: 64,
+          profile: "mlx-affine4-g64"
         }
-      }
+      },
+      variants: [
+        expect.objectContaining({
+          label: "Affine4 G64",
+          status: "stable",
+          recommended: true,
+          file: modelFile
+        }),
+        expect.objectContaining({
+          label: "Q2_K_XL",
+          status: "beta",
+          recommended: false,
+          minimumMemoryGb: 64,
+          qualifiedContextTokens: 32_768,
+          file: q2File,
+          artifact: expect.objectContaining({ sizeBytes: q2SizeBytes, sha256: q2Sha256 })
+        })
+      ]
     });
 
     vi.stubGlobal("fetch", vi.fn(async (input: string | URL | Request) => {
@@ -94,7 +114,10 @@ describe("Hugging Face model catalog", () => {
           id: repository,
           sha: revision,
           tags: ["ds4", "gguf", "qwen3.6", "qwen35moe", "expert-major"],
-          siblings: [{ rfilename: modelFile, lfs: { size: sizeBytes, sha256 } }]
+          siblings: [
+            { rfilename: modelFile, lfs: { size: sizeBytes, sha256 } },
+            { rfilename: q2File, lfs: { size: q2SizeBytes, sha256: q2Sha256 } }
+          ]
         });
       }
       if (url === `https://huggingface.co/${repository}/resolve/${revision}/dsbox.json`) {
@@ -122,18 +145,43 @@ describe("Hugging Face model catalog", () => {
       experimental: false,
       recommended: true,
       unavailableReason: null,
-      variantCount: 1
+      variantCount: 2
     });
     expect(catalog.recommended?.files).toEqual([{ name: modelFile, sizeBytes, sha256 }]);
-    expect(catalog.recommended?.variants).toEqual([
+    expect(catalog.recommended?.variants).toEqual(expect.arrayContaining([
       expect.objectContaining({
+        label: "Affine4 G64",
+        status: "stable",
+        recommended: true,
         outputFile: modelFile,
         totalBytes: sizeBytes,
         installable: true,
         unavailableReason: null,
         files: [{ name: modelFile, sizeBytes, sha256 }]
+      }),
+      expect.objectContaining({
+        label: "Q2_K_XL",
+        status: "beta",
+        recommended: false,
+        minimumMemoryGb: 64,
+        qualifiedContextTokens: 32_768,
+        outputFile: q2File,
+        totalBytes: q2SizeBytes,
+        installable: true,
+        unavailableReason: null,
+        files: [{ name: q2File, sizeBytes: q2SizeBytes, sha256: q2Sha256 }]
       })
-    ]);
+    ]));
+    const constrained = await new ModelCatalog().list(16 * 1024 ** 3, true);
+    expect(constrained.recommended?.variants).toEqual(expect.arrayContaining([
+      expect.objectContaining({ outputFile: modelFile, installable: true }),
+      expect.objectContaining({
+        outputFile: q2File,
+        status: "beta",
+        installable: false,
+        unavailableReason: "This model variant requires at least 64 GiB of unified memory"
+      })
+    ]));
     expect(requested).toContain(`https://huggingface.co/api/models/${repository}/revision/${revision}?blobs=true`);
     expect(requested).toContain(`https://huggingface.co/${repository}/resolve/${revision}/dsbox.json`);
     expect(requested.filter((url) => url.includes(repository))).toSatisfy(

@@ -93,15 +93,15 @@ Appearance includes five instant choices: Follow system, Hebrus Light, Hebrus Da
 
 ### Use a GGUF already on the Mac
 
-**Scan this Mac** checks Spotlight first and falls back to a bounded filesystem scan. Before adding a result, Hebrus Studio reads the GGUF v3 header, architecture metadata, and tensor index to verify that the file uses a layout supported by Hebrus. It does not read model weights; for Qwen it additionally probes the fixed 168-byte ExpertMajor manifest prefix so the retired GGML/Q4 payload is rejected before launch. Validation therefore stays lightweight even for very large files. Verified findings are stored in `~/.dsbox/local-models.json` with user-only permissions, so the chat model switcher opens immediately instead of scanning the disk again. Deleted, unreadable, corrupt, multipart, or incompatible entries are pruned automatically.
+**Scan this Mac** checks Spotlight first and falls back to a bounded filesystem scan. Before adding a result, Hebrus Studio reads the GGUF v3 header, architecture metadata, and tensor index to verify that the file uses a layout supported by Hebrus. It does not read model weights; for Qwen it additionally verifies the complete embedded ExpertMajor manifest, including all 40 routed-layer descriptors and its digest. Validation therefore stays lightweight even for very large files while rejecting renamed, crossed-profile, or malformed payloads before launch. Verified findings are stored in `~/.dsbox/local-models.json` with user-only permissions, so the chat model switcher opens immediately instead of scanning the disk again. Deleted, unreadable, corrupt, multipart, or incompatible entries are pruned automatically.
 
 **Choose GGUF file…** opens the native Finder picker. Hebrus Studio uses the selected model in place: it does not copy or upload it, and it never asks a non-technical user to type a path.
 
-A generic GGUF container is not enough: Hebrus requires its own architecture metadata and tensor layout. Finder selection, disk scan, model switching, and server startup all use the same compatibility gate, with a specific explanation when a file cannot run. Qwen3.6, DeepSeek V4 Flash, and GLM-5.2 inference require the opaque `ds4.expert_major.v2` store; Qwen specifically requires its MLX affine4/group-64 payload inside that same v2 GGUF. Canonical routed tensors, Qwen v2 GGML/Q4 payloads, and the retired `ds4.expert_major.v1` layout are rejected.
+A generic GGUF container is not enough: Hebrus requires its own architecture metadata and tensor layout. Finder selection, disk scan, model switching, and server startup all use the same compatibility gate, with a specific explanation when a file cannot run. Qwen3.6, DeepSeek V4 Flash, and GLM-5.2 inference require the opaque `ds4.expert_major.v2` store. Qwen admits two closed physical profiles in the same runtime: MLX Affine4/group-64 and the exact mixed-GGML Q2_K_XL inventory. Canonical routed tensors, the retired generic Q4 store, crossed tokenizer/profile pairs, and `ds4.expert_major.v1` are rejected.
 
 ### Download inside Hebrus Studio
 
-The catalog reads Hebrus-oriented sources from the Hugging Face `andreaborio` profile. Every installable Qwen, DeepSeek, or GLM model must have a revision-pinned `dsbox.json` declaring ExpertMajor v2, `ds4.expert_major.v2`, the required `andreaborio/hebrus` `main` runtime, an exact runtime commit, and one complete GGUF whose byte size and SHA-256 match Hugging Face LFS metadata. Qwen manifests must additionally declare `storage: mlx-affine4` and `groupSize: 64`. Hebrus Studio enables download only when that complete contract is present, then verifies and builds the unified runtime before the download starts. Canonical, v1, Qwen Q4, chunked, and sidecar artifacts remain non-runnable history rather than fallback formats.
+The catalog reads Hebrus-oriented sources from the Hugging Face `andreaborio` profile. Every installable Qwen, DeepSeek, or GLM model must have a revision-pinned `dsbox.json` declaring ExpertMajor v2, `ds4.expert_major.v2`, the required `andreaborio/hebrus` `main` runtime, an exact runtime commit, and one complete GGUF whose byte size and SHA-256 match Hugging Face LFS metadata. A Qwen manifest may list multiple independently pinned physical variants: Affine4 declares `storage: mlx-affine4`, group 64; Q2_K_XL declares `storage: ggml`, group 0, and profile `q2-k-xl`. Hebrus Studio keeps Affine4 as the Stable/Recommended default and presents Q2_K_XL as a non-recommended Beta validated through 32K. Canonical, v1, generic Q4, chunked, unlisted, and sidecar artifacts remain non-runnable history rather than fallbacks.
 
 > **Why some files retain legacy names.** Published GGUF filenames, the
 > `dsbox.json` manifest name, and `ds4.expert_major.v2` are immutable
@@ -213,7 +213,7 @@ codex --model <selected-model-id> -c model_provider=hebrus
 
 ## SSD streaming and safety
 
-Hebrus Studio does not pretend that “fits on SSD” means “will be fast.” DeepSeek and GLM ExpertMajor v2 releases require at least 64 GiB of unified memory; Qwen's qualified AUTO policy starts at 16 GiB. On supported Macs, a model larger than unified memory may run through Hebrus SSD streaming, but speed still depends on model structure, quantization, storage, thermal state, and cache warmth. Insufficient memory or disk space blocks installation.
+Hebrus Studio does not pretend that “fits on SSD” means “will be fast.” DeepSeek and GLM ExpertMajor v2 releases require at least 64 GiB of unified memory; Qwen Affine4's qualified AUTO policy starts at 16 GiB. The Q2_K_XL Beta initially requires the physically tested 64 GiB tier; lower-memory qualification can reduce that threshold later without changing its bytes. On supported Macs, a model larger than unified memory may run through Hebrus SSD streaming, but speed still depends on model structure, quantization, storage, thermal state, and cache warmth. Insufficient memory or disk space blocks installation.
 
 Adaptive mode lets Hebrus calculate its expert-cache budget from live model geometry and available memory. Hebrus Studio independently watches macOS pressure and swap activity while the runtime is active, and performs a safety stop if pressure becomes unsafe or required signals repeatedly disappear. Manual cache, residency, and power controls remain available only for unmanaged/custom runtimes. DeepSeek and GLM retain disk-KV; DeepSeek also retains imatrix and directional steering. Qwen keeps live context reuse but cannot serialize its recurrent session payload yet, while GLM keeps its graph-selected prefill schedule. Context, trace, safe extra flags, and environment controls remain available in Settings.
 
@@ -240,6 +240,13 @@ IDs; resident decode was 57.43 t/s and the deliberately cold 321-expert SSD lane
 was 23.94 t/s. These are bounded machine-local measurements, not guarantees for
 arbitrary prompts or foreground GPU load. The full methodology lives in the
 [`andreaborio/hebrus`](https://github.com/andreaborio/hebrus) repository.
+
+The opt-in 12,290,632,032-byte Q2_K_XL Beta is 40.93% smaller. On the same
+64 GiB host its final resident 8K lane measured 874.68 t/s prefill and
+66.30 t/s decode; the cooled 32K mean was 584.82 / 43.53 t/s with
+22.883 / 23.370 ms TPOT p50/p95. Resident and cold-SSD matrices retained
+matching greedy IDs through 32K. Its 262K endpoint and lower-memory physical
+tiers remain pending, so Studio never auto-selects it.
 
 </details>
 

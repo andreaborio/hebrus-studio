@@ -33,7 +33,7 @@ import {
 import { runtimeCompatibilityMatrix } from "./fixtures/hebrus-runtime-compatibility.js";
 
 const publishedQwenManifest = JSON.parse(readFileSync(
-  new URL("./fixtures/qwen-dsbox-manifest-7bf9c3f.json", import.meta.url),
+  new URL("./fixtures/qwen-dsbox-manifest-bdb363e.json", import.meta.url),
   "utf8"
 ));
 
@@ -109,7 +109,7 @@ describe("published model runtime compatibility", () => {
     expect(runtimeIncludesCommit).toHaveBeenCalledOnce();
     expect(runtimeIncludesCommit).toHaveBeenCalledWith(
       config.repository.directory,
-      "73a332fef82a0bcdd567d17e0de17aa004cad85d"
+      "42e2fec2a7dbb14a42e7a5612dfec00e33d443ca"
     );
     expect(buildMatchesHead).toHaveBeenCalledWith(config.repository.directory);
   });

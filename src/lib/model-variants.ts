@@ -56,6 +56,7 @@ export function catalogModelForVariant(
     totalBytes: variant.totalBytes,
     installable: variant.installable,
     unavailableReason: variant.unavailableReason,
+    minimumMemoryGb: variant.minimumMemoryGb ?? model.minimumMemoryGb,
     recommended: model.recommended && model.outputFile === variant.outputFile
   };
 }

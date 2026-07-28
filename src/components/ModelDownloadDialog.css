@@ -60,6 +60,12 @@
   overflow: auto;
 }
 
+.model-download-dialog__variant-badges {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ds-space-1);
+}
+
 .model-download-dialog__notice-meta {
   display: flex;
   margin-top: var(--ds-space-2);
