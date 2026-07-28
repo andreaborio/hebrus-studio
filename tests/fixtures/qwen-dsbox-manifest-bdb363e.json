@@ -1,0 +1,77 @@
+{
+  "schemaVersion": 1,
+  "name": "Qwen3.6-35B-A3B Hebrus ExpertMajor v2",
+  "description": "One Hebrus Qwen runtime with a stable Affine4 profile and an opt-in Q2_K_XL Beta profile for Apple Silicon Metal.",
+  "status": "stable",
+  "recommended": true,
+  "modelId": "qwen3.6-35b-a3b",
+  "runtimeBranch": "main",
+  "runtimeCommit": "42e2fec2a7dbb14a42e7a5612dfec00e33d443ca",
+  "file": "Qwen3.6-35B-A3B-DS4-ExpertMajor-v2-MLX-Affine4-G64.gguf",
+  "minimumMemoryGb": 16,
+  "architecture": "moe",
+  "previousRepositories": [
+    "andreaborio/Qwen3.6-35B-A3B-DS4-ExpertMajor-v2-GGUF"
+  ],
+  "artifact": {
+    "output": "Qwen3.6-35B-A3B-DS4-ExpertMajor-v2-MLX-Affine4-G64.gguf",
+    "sizeBytes": 20808566880,
+    "sha256": "dd17266185833a9f05531ce366fd7284ddca1ed64aa3dcf06e321e8c72c9ea3d",
+    "format": {
+      "id": "ds4-expert-major",
+      "version": 2,
+      "tensor": "ds4.expert_major.v2",
+      "requiresRuntime": "andreaborio/hebrus",
+      "storage": "mlx-affine4",
+      "groupSize": 64,
+      "profile": "mlx-affine4-g64"
+    }
+  },
+  "variants": [
+    {
+      "label": "Affine4 G64",
+      "description": "Stable and recommended four-bit quality profile, qualified for guarded SSD operation from 16 GiB.",
+      "status": "stable",
+      "recommended": true,
+      "minimumMemoryGb": 16,
+      "file": "Qwen3.6-35B-A3B-DS4-ExpertMajor-v2-MLX-Affine4-G64.gguf",
+      "artifact": {
+        "output": "Qwen3.6-35B-A3B-DS4-ExpertMajor-v2-MLX-Affine4-G64.gguf",
+        "sizeBytes": 20808566880,
+        "sha256": "dd17266185833a9f05531ce366fd7284ddca1ed64aa3dcf06e321e8c72c9ea3d",
+        "format": {
+          "id": "ds4-expert-major",
+          "version": 2,
+          "tensor": "ds4.expert_major.v2",
+          "requiresRuntime": "andreaborio/hebrus",
+          "storage": "mlx-affine4",
+          "groupSize": 64,
+          "profile": "mlx-affine4-g64"
+        }
+      }
+    },
+    {
+      "label": "Q2_K_XL",
+      "description": "Opt-in Beta profile, 40.93% smaller than Affine4 and physically qualified on Apple Silicon 64 GiB through 32K context; 262K endpoint pending.",
+      "status": "beta",
+      "recommended": false,
+      "minimumMemoryGb": 64,
+      "qualifiedContextTokens": 32768,
+      "file": "Qwen3.6-35B-A3B-DS4-ExpertMajor-v2-Q2_K_XL.gguf",
+      "artifact": {
+        "output": "Qwen3.6-35B-A3B-DS4-ExpertMajor-v2-Q2_K_XL.gguf",
+        "sizeBytes": 12290632032,
+        "sha256": "30c22f70aff0f05986b517ee4ad8fef554a1b5aab6971c9ca09f999566d30143",
+        "format": {
+          "id": "ds4-expert-major",
+          "version": 2,
+          "tensor": "ds4.expert_major.v2",
+          "requiresRuntime": "andreaborio/hebrus",
+          "storage": "ggml",
+          "groupSize": 0,
+          "profile": "q2-k-xl"
+        }
+      }
+    }
+  ]
+}

@@ -77,6 +77,34 @@ interface HubModel {
   architecture?: CatalogModel["architecture"];
 }
 
+interface DsboxArtifact {
+  output?: string;
+  sizeBytes?: number;
+  sha256?: string;
+  assembly?: { type?: string; parts?: Array<{ path?: string; sizeBytes?: number; sha256?: string }> };
+  format?: {
+    id?: string;
+    version?: number;
+    tensor?: string;
+    requiresRuntime?: string;
+    storage?: string;
+    groupSize?: number;
+    profile?: string;
+  };
+}
+
+interface DsboxManifestVariant {
+  name?: string;
+  label?: string;
+  description?: string;
+  status?: string;
+  recommended?: boolean;
+  minimumMemoryGb?: number;
+  qualifiedContextTokens?: number;
+  file?: string;
+  artifact?: DsboxArtifact;
+}
+
 interface DsboxManifest {
   schemaVersion?: number;
   name?: string;
@@ -93,20 +121,8 @@ interface DsboxManifest {
   requirements?: { minUnifiedMemoryBytes?: number };
   architecture?: CatalogModel["architecture"];
   previousRepositories?: string[];
-  artifact?: {
-    output?: string;
-    sizeBytes?: number;
-    sha256?: string;
-    assembly?: { type?: string; parts?: Array<{ path?: string; sizeBytes?: number; sha256?: string }> };
-    format?: {
-      id?: string;
-      version?: number;
-      tensor?: string;
-      requiresRuntime?: string;
-      storage?: string;
-      groupSize?: number;
-    };
-  };
+  artifact?: DsboxArtifact;
+  variants?: DsboxManifestVariant[];
 }
 
 interface ParsedArtifactFormat {
@@ -137,7 +153,7 @@ function expectedArtifactFormat(...identity: Array<string | null | undefined>): 
   };
 }
 
-function parseArtifactFormat(manifest: DsboxManifest | null): ParsedArtifactFormat {
+function parseArtifactFormat(manifest: { artifact?: DsboxArtifact } | null): ParsedArtifactFormat {
   const declaration = manifest?.artifact?.format;
   if (!declaration) return { format: null, error: null };
   const version = declaration.version;
@@ -339,6 +355,130 @@ function inferredMultipartVariants(files: Array<HubSibling & { rfilename: string
   });
 }
 
+type ManifestVariantStatus = "stable" | "beta" | "experimental";
+
+interface DeclaredVariantContract {
+  declaration: DsboxManifestVariant;
+  description: string | null;
+  error: string | null;
+  label: string | null;
+  minimumMemoryGb: number | null;
+  qualifiedContextTokens: number | null;
+  recommended: boolean;
+  status: ManifestVariantStatus | null;
+}
+
+function declaredVariantContracts(
+  manifest: DsboxManifest | null,
+  discoveredVariants: CatalogModelVariant[],
+  modelId: string,
+  expertMajorMinimumMemoryGb: number
+): Map<string, DeclaredVariantContract> {
+  const declarations = Array.isArray(manifest?.variants) ? manifest.variants : [];
+  const outputCounts = new Map<string, number>();
+  for (const declaration of declarations) {
+    const output = declaration.file?.trim() || declaration.artifact?.output?.trim();
+    if (output) outputCounts.set(output, (outputCounts.get(output) ?? 0) + 1);
+  }
+
+  const contracts = new Map<string, DeclaredVariantContract>();
+  for (const declaration of declarations) {
+    const output = declaration.file?.trim() || declaration.artifact?.output?.trim();
+    if (!output) continue;
+    const artifact = declaration.artifact;
+    const discovered = discoveredVariants.find((variant) => variant.outputFile === output);
+    const format = parseArtifactFormat({ artifact });
+    const status = ["stable", "beta", "experimental"].includes(
+      declaration.status?.trim().toLowerCase() ?? ""
+    )
+      ? declaration.status!.trim().toLowerCase() as ManifestVariantStatus
+      : null;
+    const minimumMemoryGb = Number.isFinite(declaration.minimumMemoryGb)
+      ? Number(declaration.minimumMemoryGb)
+      : null;
+    const qualifiedContextTokens = Number.isSafeInteger(declaration.qualifiedContextTokens)
+      && Number(declaration.qualifiedContextTokens) > 0
+      ? Number(declaration.qualifiedContextTokens)
+      : null;
+    const declaredSha256 = artifact?.sha256?.trim().toLowerCase() ?? null;
+    const physical = artifact?.format;
+    const affine4 = physical?.storage === "mlx-affine4"
+      && physical.groupSize === 64
+      && (!physical.profile || physical.profile === "mlx-affine4-g64");
+    const q2KXl = physical?.storage === "ggml"
+      && physical.groupSize === 0
+      && physical.profile === "q2-k-xl";
+
+    let error = format.error;
+    if (!error && modelId !== "qwen3.6-35b-a3b") {
+      error = "Hebrus Studio currently supports manifest-declared physical variants only for Qwen3.6";
+    }
+    if (!error && (outputCounts.get(output) ?? 0) !== 1) {
+      error = "The Hebrus Studio manifest declares the same model variant more than once";
+    }
+    if (!error && (!declaration.file || artifact?.output !== declaration.file)) {
+      error = "Every Hebrus model variant must pin one matching file and artifact output";
+    }
+    if (!error && artifact?.assembly) {
+      error = "Hebrus ExpertMajor v2 variants must publish one complete GGUF";
+    }
+    if (!error && format.format !== "ds4-expert-major-v2") {
+      error = "Every Hebrus model variant must declare the ExpertMajor v2 tensor contract";
+    }
+    if (!error && !discovered) {
+      error = `The manifest variant references a missing file: ${output}`;
+    }
+    if (!error && (
+      !Number.isSafeInteger(artifact?.sizeBytes)
+      || Number(artifact?.sizeBytes) <= 0
+      || !/^[a-f0-9]{64}$/.test(declaredSha256 ?? "")
+    )) {
+      error = "Every Hebrus model variant must pin its byte size and SHA-256";
+    }
+    if (!error && (
+      discovered?.files.length !== 1
+      || discovered.files[0]?.name !== output
+      || discovered.files[0]?.sizeBytes !== artifact?.sizeBytes
+      || discovered.files[0]?.sha256?.toLowerCase() !== declaredSha256
+    )) {
+      error = "The Hebrus model variant size or SHA-256 does not match Hugging Face";
+    }
+    if (!error && !status) {
+      error = "Every Hebrus model variant must declare stable, beta, or experimental status";
+    }
+    if (!error && (
+      minimumMemoryGb === null || minimumMemoryGb < expertMajorMinimumMemoryGb
+    )) {
+      error = `Hebrus ExpertMajor v2 requires a minimumMemoryGb declaration of at least ${expertMajorMinimumMemoryGb}`;
+    }
+    if (!error && !affine4 && !q2KXl) {
+      error = "Qwen3.6 variants must declare either MLX Affine4/group-64 or the pinned Q2_K_XL GGML profile";
+    }
+    if (!error && q2KXl && (
+      status !== "beta"
+      || declaration.recommended === true
+      || qualifiedContextTokens !== 32_768
+    )) {
+      error = "Qwen3.6 Q2_K_XL must remain non-recommended Beta and declare 32K qualified context";
+    }
+    if (!error && declaration.recommended === true && status !== "stable") {
+      error = "Only stable model variants may be recommended";
+    }
+
+    contracts.set(output, {
+      declaration,
+      description: declaration.description?.trim() || null,
+      error,
+      label: declaration.label?.trim() || declaration.name?.trim() || null,
+      minimumMemoryGb,
+      qualifiedContextTokens,
+      recommended: declaration.recommended === true,
+      status
+    });
+  }
+  return contracts;
+}
+
 async function fetchJson<T>(url: string, timeout = 6000): Promise<T> {
   const response = await fetch(url, {
     headers: { "user-agent": "Hebrus-Studio/0.3 (+local-model-catalog)" },
@@ -484,6 +624,12 @@ async function catalogModel(model: HubModel, publisher: CatalogPublisher, totalM
   )) {
     artifactPolicyError = "The Hebrus Studio manifest size or SHA-256 does not match the pinned Hugging Face artifact";
   }
+  const manifestVariantContracts = declaredVariantContracts(
+    manifest,
+    discoveredVariants,
+    modelId,
+    expertMajorMinimumMemoryGb
+  );
 
   const unsupportedUnverifiedGguf = publisher === "unsloth" && !manifest;
   const rawQwenSource = unsupportedUnverifiedGguf && /qwen3[._-]?6[-_. ]?35b[-_. ]?a3b/i.test(repository);
@@ -500,11 +646,20 @@ async function catalogModel(model: HubModel, publisher: CatalogPublisher, totalM
     : discoveredVariants;
   variants = variants.map((variant) => {
     const selected = declaredSelectedVariant?.id === variant.id;
+    const declaredVariant = manifestVariantContracts.get(variant.outputFile);
     const variantIdentity = expectedArtifactFormat(repository, variant.outputFile);
     let unavailableReason = artifactPolicyError
       ?? (artifactFormat && !memoryFits
         ? `This ExpertMajor v2 model requires at least ${minimumMemoryGb} GiB of unified memory`
         : null);
+    if (!unavailableReason && declaredVariant?.error) {
+      unavailableReason = declaredVariant.error;
+    }
+    if (!unavailableReason && declaredVariant?.minimumMemoryGb !== null
+        && declaredVariant?.minimumMemoryGb !== undefined
+        && totalMemoryBytes < declaredVariant.minimumMemoryGb * 1024 ** 3) {
+      unavailableReason = `This model variant requires at least ${declaredVariant.minimumMemoryGb} GiB of unified memory`;
+    }
     if (!unavailableReason && variantIdentity.present && !variantIdentity.format) {
       unavailableReason = variantIdentity.version
         ? `Hebrus Studio does not support Hebrus ExpertMajor v${variantIdentity.version}`
@@ -521,12 +676,23 @@ async function catalogModel(model: HubModel, publisher: CatalogPublisher, totalM
     ) {
       unavailableReason = `The artifact filename and manifest disagree about ${variantIdentity.format}`;
     }
-    if (!unavailableReason && artifactFormat && !selected) {
+    if (!unavailableReason && artifactFormat && !selected && !declaredVariant) {
       unavailableReason = "Only the manifest-pinned Hebrus ExpertMajor artifact is installable from this repository";
     }
-    return unavailableReason
+    const resolved = unavailableReason
       ? { ...variant, installable: false, unavailableReason }
       : variant;
+    return declaredVariant
+      ? {
+          ...resolved,
+          label: declaredVariant.label ?? resolved.label,
+          description: declaredVariant.description,
+          status: declaredVariant.status,
+          recommended: declaredVariant.recommended,
+          minimumMemoryGb: declaredVariant.minimumMemoryGb,
+          qualifiedContextTokens: declaredVariant.qualifiedContextTokens
+        }
+      : resolved;
   });
   let selectedVariant = declaredSelectedVariant
     ? variants.find((variant) => variant.id === declaredSelectedVariant.id)

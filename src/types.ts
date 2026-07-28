@@ -145,6 +145,11 @@ export interface CatalogModelAssembly {
 export interface CatalogModelVariant {
   id: string;
   label: string;
+  description?: string | null;
+  status?: "stable" | "beta" | "experimental" | null;
+  recommended?: boolean;
+  minimumMemoryGb?: number | null;
+  qualifiedContextTokens?: number | null;
   files: CatalogModelFile[];
   outputFile: string;
   totalBytes: number;

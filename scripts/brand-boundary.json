@@ -39,13 +39,6 @@
   },
   "entries": [
     {
-      "path": ".github/ISSUE_TEMPLATE/config.yml",
-      "token": "dsbox",
-      "classification": "compatibility",
-      "reason": "The existing repository URL remains valid until a separately authorized hosted-repository rename.",
-      "maximum": 1
-    },
-    {
       "path": ".github/pull_request_template.md",
       "token": "DS4",
       "classification": "compatibility",
@@ -64,7 +57,7 @@
       "token": "ds4",
       "classification": "historical-attribution",
       "reason": "Fork provenance and upstream acknowledgments must retain the original ds4 project name and links.",
-      "maximum": 4
+      "maximum": 2
     },
     {
       "path": "CHANGELOG.md",
@@ -86,13 +79,6 @@
       "classification": "compatibility",
       "reason": "Release history documents the supported legacy engine command alias.",
       "maximum": 1
-    },
-    {
-      "path": "CITATION.cff",
-      "token": "dsbox",
-      "classification": "compatibility",
-      "reason": "Citation metadata keeps the current hosted repository URL until a separately authorized rename.",
-      "maximum": 2
     },
     {
       "path": "CONTRIBUTING.md",
@@ -127,7 +113,7 @@
       "token": "dsbox",
       "classification": "compatibility",
       "reason": "Migration, upgrade, provenance, and compatibility guidance names the predecessor product and engine.",
-      "maximum": 8
+      "maximum": 5
     },
     {
       "path": "README.md",
@@ -141,14 +127,14 @@
       "token": "ds4",
       "classification": "compatibility",
       "reason": "Migration, upgrade, provenance, and compatibility guidance names the predecessor product and engine.",
-      "maximum": 17
+      "maximum": 7
     },
     {
       "path": "SECURITY.md",
       "token": "dsbox",
       "classification": "compatibility",
       "reason": "Security guidance names supported legacy installations, paths, and engine identities.",
-      "maximum": 2
+      "maximum": 1
     },
     {
       "path": "SECURITY.md",
@@ -169,7 +155,7 @@
       "token": "ds4",
       "classification": "historical-attribution",
       "reason": "Legal provenance retains the original upstream project and fork-document links.",
-      "maximum": 4
+      "maximum": 2
     },
     {
       "path": "desktop/main.cjs",
@@ -263,13 +249,6 @@
       "maximum": 1
     },
     {
-      "path": "docs/agentic-chat-roadmap.md",
-      "token": "ds4",
-      "classification": "historical-attribution",
-      "reason": "Historical design record preserves predecessor-engine terminology.",
-      "maximum": 1
-    },
-    {
       "path": "docs/design-system.md",
       "token": "dsbox",
       "classification": "migration-pending",
@@ -281,14 +260,14 @@
       "token": "DS4",
       "classification": "serialized/permanent",
       "reason": "Published v1 model-manifest identifiers are an immutable serialized contract.",
-      "maximum": 5
+      "maximum": 3
     },
     {
       "path": "docs/dsbox-manifest-v1.json",
       "token": "ds4",
       "classification": "serialized/permanent",
       "reason": "Published v1 model-manifest identifiers are an immutable serialized contract.",
-      "maximum": 3
+      "maximum": 2
     },
     {
       "path": "electron-builder.yml",
@@ -407,7 +386,7 @@
       "token": "ds4",
       "classification": "serialized/permanent",
       "reason": "Published repository names, manifest filenames, and ExpertMajor artifact identifiers are serialized contracts.",
-      "maximum": 10
+      "maximum": 11
     },
     {
       "path": "server/config.ts",
@@ -421,14 +400,14 @@
       "token": "ds4",
       "classification": "compatibility",
       "reason": "Environment variables, paths, repository URLs, filenames, and generated keys remain backward-compatible.",
-      "maximum": 4
+      "maximum": 2
     },
     {
       "path": "server/gguf-compatibility.ts",
       "token": "DS4",
       "classification": "serialized/permanent",
       "reason": "GGUF magic, tensor names, metadata values, and diagnostic codes are serialized artifact contracts.",
-      "maximum": 22
+      "maximum": 26
     },
     {
       "path": "server/gguf-compatibility.ts",
@@ -736,7 +715,7 @@
       "token": "ds4",
       "classification": "compatibility",
       "reason": "Tests and fixtures freeze legacy aliases, persisted identifiers, wire values, and bridge behavior.",
-      "maximum": 14
+      "maximum": 13
     },
     {
       "path": "tests/brand-boundary-audit.test.ts",
@@ -785,14 +764,14 @@
       "token": "DS4",
       "classification": "compatibility",
       "reason": "Tests and fixtures freeze legacy aliases, persisted identifiers, wire values, and bridge behavior.",
-      "maximum": 38
+      "maximum": 37
     },
     {
       "path": "tests/catalog.test.ts",
       "token": "ds4",
       "classification": "compatibility",
       "reason": "Tests and fixtures freeze legacy aliases, persisted identifiers, wire values, and bridge behavior.",
-      "maximum": 37
+      "maximum": 36
     },
     {
       "path": "tests/chat-session.test.ts",
@@ -820,7 +799,7 @@
       "token": "ds4",
       "classification": "compatibility",
       "reason": "Tests and fixtures freeze legacy aliases, persisted identifiers, wire values, and bridge behavior.",
-      "maximum": 3
+      "maximum": 2
     },
     {
       "path": "tests/development-artifact-evidence.test.ts",
@@ -858,18 +837,18 @@
       "maximum": 6
     },
     {
-      "path": "tests/fixtures/qwen-dsbox-manifest-7bf9c3f.json",
+      "path": "tests/fixtures/qwen-dsbox-manifest-bdb363e.json",
       "token": "DS4",
       "classification": "serialized/permanent",
       "reason": "Immutable published model manifest freezes serialized legacy artifact identifiers.",
-      "maximum": 4
+      "maximum": 7
     },
     {
-      "path": "tests/fixtures/qwen-dsbox-manifest-7bf9c3f.json",
+      "path": "tests/fixtures/qwen-dsbox-manifest-bdb363e.json",
       "token": "ds4",
       "classification": "serialized/permanent",
       "reason": "Immutable published model manifest freezes serialized legacy artifact identifiers.",
-      "maximum": 3
+      "maximum": 6
     },
     {
       "path": "tests/gguf-compatibility.test.ts",
@@ -883,14 +862,14 @@
       "token": "DS4",
       "classification": "compatibility",
       "reason": "Tests and fixtures freeze legacy aliases, persisted identifiers, wire values, and bridge behavior.",
-      "maximum": 22
+      "maximum": 27
     },
     {
       "path": "tests/gguf-compatibility.test.ts",
       "token": "ds4",
       "classification": "compatibility",
       "reason": "Tests and fixtures freeze legacy aliases, persisted identifiers, wire values, and bridge behavior.",
-      "maximum": 7
+      "maximum": 9
     },
     {
       "path": "tests/hebrus-studio-brand.test.ts",
@@ -1065,7 +1044,7 @@
       "token": "ds4",
       "classification": "compatibility",
       "reason": "Tests and fixtures freeze legacy aliases, persisted identifiers, wire values, and bridge behavior.",
-      "maximum": 78
+      "maximum": 67
     },
     {
       "path": "tests/server-index.test.ts",

@@ -12,10 +12,18 @@ const MAX_NAME_BYTES = 1024 * 1024;
 const MAX_ARRAY_ITEMS = 5_000_000;
 const READ_BUFFER_BYTES = 64 * 1024;
 const GGUF_DEFAULT_ALIGNMENT = 32;
-const EXPERT_MAJOR_V2_HEADER_PROBE_BYTES = 168;
+const EXPERT_MAJOR_V2_HEADER_BYTES = 256;
+const EXPERT_MAJOR_V2_LAYER_BYTES = 224;
+const EXPERT_MAJOR_V2_COMPONENT_OFFSET = 32;
+const EXPERT_MAJOR_V2_COMPONENT_BYTES = 56;
+const QWEN35MOE_ROUTED_LAYER_COUNT = 40;
+const EXPERT_MAJOR_V2_QWEN_PROBE_BYTES =
+  EXPERT_MAJOR_V2_HEADER_BYTES + QWEN35MOE_ROUTED_LAYER_COUNT * EXPERT_MAJOR_V2_LAYER_BYTES;
 const EXPERT_MAJOR_V2_MAGIC = "DS4EXPV2";
+const EXPERT_MAJOR_STORAGE_GGML = 0;
 const EXPERT_MAJOR_STORAGE_MLX_AFFINE4 = 1;
 const EXPERT_MAJOR_MLX_GROUP_SIZE = 64;
+const EXPERT_MAJOR_QWEN35MOE_FAMILY = 3;
 
 const GGUF_TYPE = {
   uint8: 0,
@@ -143,7 +151,6 @@ const QWEN35MOE_EXACT_VALUES = new Map<string, string | number | boolean>([
   ["tokenizer.ggml.model", "gpt2"],
   ["tokenizer.ggml.pre", "qwen35"],
   ["tokenizer.ggml.bos_token_id", 248_044],
-  ["tokenizer.ggml.padding_token_id", 248_044],
   ["tokenizer.ggml.eos_token_id", 248_046],
   ["tokenizer.ggml.add_bos_token", false]
 ]);
@@ -156,8 +163,10 @@ const QWEN35MOE_ARRAY_LENGTHS = new Map<string, number>([
 ]);
 
 const QWEN35MOE_ROPE_SECTIONS = [11, 11, 10, 0] as const;
-const QWEN35MOE_CHAT_TEMPLATE_BYTES = 7764;
-const QWEN35MOE_CHAT_TEMPLATE_SHA256 = "e84f32a23fdda27689f868aa4a1a5621f41133e51a48d7f3efcbea2839574259";
+const QWEN35MOE_AFFINE4_CHAT_TEMPLATE_BYTES = 7764;
+const QWEN35MOE_AFFINE4_CHAT_TEMPLATE_SHA256 = "e84f32a23fdda27689f868aa4a1a5621f41133e51a48d7f3efcbea2839574259";
+const QWEN35MOE_Q2_CHAT_TEMPLATE_BYTES = 8057;
+const QWEN35MOE_Q2_CHAT_TEMPLATE_SHA256 = "55d4931433fe502b794226ee7f4d206a6bdd436ac9f80eb7d8ebb4c639f9ea0c";
 const QWEN35MOE_RECURRENT_LAYERS_KEY = "qwen35moe.attention.recurrent_layers";
 
 const GLM52_METADATA = new Map<string, MetadataExpectation>([
@@ -268,7 +277,10 @@ const GLM52_TOKEN_TYPES_SHA256 = "dee3060106b017abcc4a2fa9ba429287b0cc246eeb00fc
 export const DS4_GLM52_NATIVE_TENSOR_COUNT = 1297;
 export const DS4_GLM52_EXPERT_STORE_BYTES = 240_987_951_104;
 export const DS4_QWEN35MOE_NATIVE_TENSOR_COUNT = 614;
-export const DS4_QWEN35MOE_EXPERT_STORE_BYTES = 18_119_405_568;
+export const DS4_QWEN35MOE_AFFINE4_EXPERT_STORE_BYTES = 18_119_405_568;
+export const DS4_QWEN35MOE_Q2_K_XL_EXPERT_STORE_BYTES = 10_527_715_328;
+/** Backward-compatible name for the published Affine4 fixture. */
+export const DS4_QWEN35MOE_EXPERT_STORE_BYTES = DS4_QWEN35MOE_AFFINE4_EXPERT_STORE_BYTES;
 
 export const DS4_DEEPSEEK4_TENSOR_SIGNATURE = [
   "token_embd.weight",
@@ -292,8 +304,15 @@ const GGML_TYPE = {
   f16: 1,
   q8_0: 8,
   q4_k: 12,
+  q5_k: 13,
+  q6_k: 14,
+  iq2_xs: 17,
+  iq3_xxs: 18,
+  iq4_xs: 23,
   i8: 24
 } as const;
+
+type Qwen35MoeQuantProfile = "mlx-affine4-g64" | "q2-k-xl";
 
 interface TensorLayoutExpectation {
   dimensions: readonly number[];
@@ -317,18 +336,23 @@ function alignUp(value: number, alignment: number): number {
   return aligned;
 }
 
-function createQwen35MoeTensorLayout(): Map<string, TensorLayoutExpectation> {
+function createQwen35MoeTensorLayout(
+  profile: Qwen35MoeQuantProfile
+): Map<string, TensorLayoutExpectation> {
   const layout = new Map<string, TensorLayoutExpectation>();
   const exact = (name: string, type: number, ...dimensions: number[]) => {
     layout.set(name, { dimensions, types: [type] });
   };
-  const dense = (name: string, ...dimensions: number[]) => {
-    layout.set(name, { dimensions, types: [GGML_TYPE.f16, GGML_TYPE.q8_0] });
+  const dense = (name: string, q2Type: number, ...dimensions: number[]) => {
+    layout.set(name, {
+      dimensions,
+      types: profile === "q2-k-xl" ? [q2Type] : [GGML_TYPE.f16, GGML_TYPE.q8_0]
+    });
   };
 
-  dense("token_embd.weight", 2048, 248_320);
+  dense("token_embd.weight", GGML_TYPE.q5_k, 2048, 248_320);
   exact("output_norm.weight", GGML_TYPE.f32, 2048);
-  dense("output.weight", 2048, 248_320);
+  dense("output.weight", GGML_TYPE.q4_k, 2048, 248_320);
 
   for (let layer = 0; layer < 40; layer += 1) {
     const prefix = `blk.${layer}`;
@@ -336,22 +360,23 @@ function createQwen35MoeTensorLayout(): Map<string, TensorLayoutExpectation> {
     exact(`${prefix}.post_attention_norm.weight`, GGML_TYPE.f32, 2048);
 
     if ((layer + 1) % 4 === 0) {
-      dense(`${prefix}.attn_q.weight`, 2048, 8192);
-      dense(`${prefix}.attn_k.weight`, 2048, 512);
-      dense(`${prefix}.attn_v.weight`, 2048, 512);
-      dense(`${prefix}.attn_output.weight`, 4096, 2048);
+      dense(`${prefix}.attn_q.weight`, GGML_TYPE.q5_k, 2048, 8192);
+      dense(`${prefix}.attn_k.weight`, GGML_TYPE.q6_k, 2048, 512);
+      dense(`${prefix}.attn_v.weight`, GGML_TYPE.q6_k, 2048, 512);
+      dense(`${prefix}.attn_output.weight`, GGML_TYPE.q5_k, 4096, 2048);
       exact(`${prefix}.attn_q_norm.weight`, GGML_TYPE.f32, 256);
       exact(`${prefix}.attn_k_norm.weight`, GGML_TYPE.f32, 256);
     } else {
-      dense(`${prefix}.attn_gate.weight`, 2048, 4096);
-      dense(`${prefix}.attn_qkv.weight`, 2048, 8192);
+      const recurrentType = layer === 1 ? GGML_TYPE.q6_k : GGML_TYPE.q5_k;
+      dense(`${prefix}.attn_gate.weight`, recurrentType, 2048, 4096);
+      dense(`${prefix}.attn_qkv.weight`, recurrentType, 2048, 8192);
       exact(`${prefix}.ssm_a`, GGML_TYPE.f32, 32);
       exact(`${prefix}.ssm_alpha.weight`, GGML_TYPE.f32, 2048, 32);
       exact(`${prefix}.ssm_beta.weight`, GGML_TYPE.f32, 2048, 32);
       exact(`${prefix}.ssm_conv1d.weight`, GGML_TYPE.f32, 4, 8192);
       exact(`${prefix}.ssm_dt.bias`, GGML_TYPE.f32, 32);
       exact(`${prefix}.ssm_norm.weight`, GGML_TYPE.f32, 128);
-      dense(`${prefix}.ssm_out.weight`, 4096, 2048);
+      dense(`${prefix}.ssm_out.weight`, GGML_TYPE.q6_k, 4096, 2048);
     }
 
     exact(`${prefix}.ffn_gate_inp.weight`, GGML_TYPE.f32, 2048, 256);
@@ -359,9 +384,11 @@ function createQwen35MoeTensorLayout(): Map<string, TensorLayoutExpectation> {
     exact(`${prefix}.ffn_up_exps.weight`, GGML_TYPE.q4_k, 2048, 512, 256);
     exact(`${prefix}.ffn_down_exps.weight`, GGML_TYPE.q4_k, 512, 2048, 256);
     exact(`${prefix}.ffn_gate_inp_shexp.weight`, GGML_TYPE.f32, 2048);
-    dense(`${prefix}.ffn_gate_shexp.weight`, 2048, 512);
-    dense(`${prefix}.ffn_up_shexp.weight`, 2048, 512);
-    dense(`${prefix}.ffn_down_shexp.weight`, 512, 2048);
+    const sharedGateType = layer === 1 ? GGML_TYPE.q6_k : GGML_TYPE.q5_k;
+    const sharedDownType = layer === 1 ? GGML_TYPE.q8_0 : GGML_TYPE.q6_k;
+    dense(`${prefix}.ffn_gate_shexp.weight`, sharedGateType, 2048, 512);
+    dense(`${prefix}.ffn_up_shexp.weight`, sharedGateType, 2048, 512);
+    dense(`${prefix}.ffn_down_shexp.weight`, sharedDownType, 512, 2048);
   }
 
   return layout;
@@ -405,15 +432,21 @@ function createGlm52NativeTensorLayout(): Map<string, TensorLayoutExpectation> {
   return layout;
 }
 
-const QWEN35MOE_TENSOR_LAYOUT = createQwen35MoeTensorLayout();
+const QWEN35MOE_AFFINE4_TENSOR_LAYOUT =
+  createQwen35MoeTensorLayout("mlx-affine4-g64");
+const QWEN35MOE_Q2_K_XL_TENSOR_LAYOUT =
+  createQwen35MoeTensorLayout("q2-k-xl");
 const QWEN35MOE_ROUTED_TENSOR = /^blk\.\d+\.ffn_(?:gate|up|down)_exps\.weight$/;
-const QWEN35MOE_NATIVE_TENSOR_LAYOUT = new Map(
-  [...QWEN35MOE_TENSOR_LAYOUT].filter(([name]) => !QWEN35MOE_ROUTED_TENSOR.test(name))
+const QWEN35MOE_AFFINE4_NATIVE_TENSOR_LAYOUT = new Map(
+  [...QWEN35MOE_AFFINE4_TENSOR_LAYOUT].filter(([name]) => !QWEN35MOE_ROUTED_TENSOR.test(name))
+);
+const QWEN35MOE_Q2_K_XL_NATIVE_TENSOR_LAYOUT = new Map(
+  [...QWEN35MOE_Q2_K_XL_TENSOR_LAYOUT].filter(([name]) => !QWEN35MOE_ROUTED_TENSOR.test(name))
 );
 const GLM52_NATIVE_TENSOR_LAYOUT = createGlm52NativeTensorLayout();
 
-export const DS4_QWEN35MOE_TENSOR_SIGNATURE = [...QWEN35MOE_TENSOR_LAYOUT.keys()] as readonly string[];
-export const DS4_QWEN35MOE_NATIVE_TENSOR_SIGNATURE = [...QWEN35MOE_NATIVE_TENSOR_LAYOUT.keys()] as readonly string[];
+export const DS4_QWEN35MOE_TENSOR_SIGNATURE = [...QWEN35MOE_AFFINE4_TENSOR_LAYOUT.keys()] as readonly string[];
+export const DS4_QWEN35MOE_NATIVE_TENSOR_SIGNATURE = [...QWEN35MOE_AFFINE4_NATIVE_TENSOR_LAYOUT.keys()] as readonly string[];
 export const DS4_GLM52_NATIVE_TENSOR_SIGNATURE = [...GLM52_NATIVE_TENSOR_LAYOUT.keys()] as readonly string[];
 
 export type Ds4GgufCompatibilityReasonCode =
@@ -707,7 +740,10 @@ function metadataValueMatches(actual: MetadataEntry["value"], expected: string |
   return actual === expected;
 }
 
-function qwenMetadataContractInvalidKeys(metadata: ReadonlyMap<string, MetadataEntry>): string[] {
+function qwenMetadataContractInvalidKeys(
+  metadata: ReadonlyMap<string, MetadataEntry>,
+  profile: Qwen35MoeQuantProfile
+): string[] {
   const invalid = new Set<string>();
 
   for (const [key, expected] of QWEN35MOE_EXACT_VALUES) {
@@ -734,9 +770,21 @@ function qwenMetadataContractInvalidKeys(metadata: ReadonlyMap<string, MetadataE
     invalid.add("tokenizer.ggml.token_type");
   }
 
+  const expectedPadding = profile === "q2-k-xl" ? 248_055 : 248_044;
+  const padding = metadata.get("tokenizer.ggml.padding_token_id");
+  if (!padding || !metadataValueMatches(padding.value, expectedPadding)) {
+    invalid.add("tokenizer.ggml.padding_token_id");
+  }
+
   const chatTemplate = metadata.get("tokenizer.chat_template");
-  if (chatTemplate?.byteLength !== QWEN35MOE_CHAT_TEMPLATE_BYTES ||
-      chatTemplate.sha256 !== QWEN35MOE_CHAT_TEMPLATE_SHA256) {
+  const expectedTemplateBytes = profile === "q2-k-xl"
+    ? QWEN35MOE_Q2_CHAT_TEMPLATE_BYTES
+    : QWEN35MOE_AFFINE4_CHAT_TEMPLATE_BYTES;
+  const expectedTemplateSha256 = profile === "q2-k-xl"
+    ? QWEN35MOE_Q2_CHAT_TEMPLATE_SHA256
+    : QWEN35MOE_AFFINE4_CHAT_TEMPLATE_SHA256;
+  if (chatTemplate?.byteLength !== expectedTemplateBytes ||
+      chatTemplate.sha256 !== expectedTemplateSha256) {
     invalid.add("tokenizer.chat_template");
   }
 
@@ -780,6 +828,142 @@ function tensorLayoutMatches(descriptor: TensorDescriptor, expectation: TensorLa
     descriptor.dimensions.every((dimension, index) => dimension === expectation.dimensions[index]);
 }
 
+function qwen35MoeQuantProfile(
+  tensors: ReadonlyMap<string, TensorDescriptor>
+): Qwen35MoeQuantProfile | null {
+  const embedding = tensors.get("token_embd.weight");
+  if (!embedding) return null;
+  if (embedding.type === GGML_TYPE.q5_k) return "q2-k-xl";
+  if (([GGML_TYPE.f16, GGML_TYPE.q8_0] as number[]).includes(embedding.type)) {
+    return "mlx-affine4-g64";
+  }
+  return null;
+}
+
+function qwen35MoeRoutedType(
+  profile: Qwen35MoeQuantProfile,
+  layer: number,
+  role: number
+): number {
+  if (profile === "mlx-affine4-g64") return GGML_TYPE.q4_k;
+  if (role < 2) return layer === 1 ? GGML_TYPE.iq3_xxs : GGML_TYPE.iq2_xs;
+  return layer === 1 || layer === 34 || layer === 38 || layer === 39
+    ? GGML_TYPE.iq4_xs
+    : GGML_TYPE.iq3_xxs;
+}
+
+function qwen35MoeExpertBytes(type: number, d0: number, d1: number): number {
+  const blockBytes = type === GGML_TYPE.q4_k ? 144
+    : type === GGML_TYPE.iq2_xs ? 74
+      : type === GGML_TYPE.iq3_xxs ? 98
+        : type === GGML_TYPE.iq4_xs ? 136
+          : 0;
+  return blockBytes > 0 && d0 % 256 === 0 ? d0 / 256 * d1 * blockBytes : 0;
+}
+
+function qwen35MoeStoreManifestMatches(
+  prefix: Buffer,
+  profile: Qwen35MoeQuantProfile,
+  storeBytes: number
+): boolean {
+  if (prefix.length !== EXPERT_MAJOR_V2_QWEN_PROBE_BYTES ||
+      prefix.subarray(0, 8).toString("ascii") !== EXPERT_MAJOR_V2_MAGIC) {
+    return false;
+  }
+
+  const descriptorBytes = QWEN35MOE_ROUTED_LAYER_COUNT * EXPERT_MAJOR_V2_LAYER_BYTES;
+  const dataOffset = Number(prefix.readBigUInt64LE(64));
+  const dataSize = Number(prefix.readBigUInt64LE(72));
+  const declaredStoreBytes = Number(prefix.readBigUInt64LE(80));
+  const storage = prefix.readUInt32LE(160);
+  const groupSize = prefix.readUInt32LE(164);
+  const storageMatches = profile === "q2-k-xl"
+    ? storage === EXPERT_MAJOR_STORAGE_GGML && groupSize === 0
+    : storage === EXPERT_MAJOR_STORAGE_MLX_AFFINE4 &&
+      groupSize === EXPERT_MAJOR_MLX_GROUP_SIZE;
+  if (
+    prefix.readUInt32LE(8) !== 2 ||
+    prefix.readUInt32LE(12) !== EXPERT_MAJOR_V2_HEADER_BYTES ||
+    prefix.readUInt32LE(16) !== EXPERT_MAJOR_QWEN35MOE_FAMILY ||
+    prefix.readUInt32LE(20) !== 8 ||
+    prefix.readUInt32LE(24) !== QWEN35MOE_ROUTED_LAYER_COUNT ||
+    prefix.readUInt32LE(28) !== 256 ||
+    Number(prefix.readBigUInt64LE(32)) !== 733 ||
+    Number(prefix.readBigUInt64LE(40)) !== QWEN35MOE_ROUTED_LAYER_COUNT ||
+    Number(prefix.readBigUInt64LE(48)) !== descriptorBytes ||
+    Number(prefix.readBigUInt64LE(56)) !== EXPERT_MAJOR_V2_HEADER_BYTES ||
+    dataOffset !== 12_288 ||
+    dataSize !== storeBytes - dataOffset ||
+    declaredStoreBytes !== storeBytes ||
+    Number(prefix.readBigUInt64LE(88)) <= 0 ||
+    !storageMatches ||
+    prefix.subarray(200, EXPERT_MAJOR_V2_HEADER_BYTES).some((byte) => byte !== 0)
+  ) {
+    return false;
+  }
+
+  const header = Buffer.from(prefix.subarray(0, EXPERT_MAJOR_V2_HEADER_BYTES));
+  const recordedDigest = Buffer.from(header.subarray(168, 200));
+  header.fill(0, 168, 200);
+  const descriptors = prefix.subarray(
+    EXPERT_MAJOR_V2_HEADER_BYTES,
+    EXPERT_MAJOR_V2_HEADER_BYTES + descriptorBytes
+  );
+  const digest = createHash("sha256").update(header).update(descriptors).digest();
+  if (!digest.equals(recordedDigest)) return false;
+
+  let previousEnd = dataOffset;
+  for (let layer = 0; layer < QWEN35MOE_ROUTED_LAYER_COUNT; layer += 1) {
+    const base = EXPERT_MAJOR_V2_HEADER_BYTES + layer * EXPERT_MAJOR_V2_LAYER_BYTES;
+    const recordBytes = Number(prefix.readBigUInt64LE(base + 8));
+    const layerOffset = Number(prefix.readBigUInt64LE(base + 16));
+    const layerBytes = Number(prefix.readBigUInt64LE(base + 24));
+    if (
+      prefix.readUInt32LE(base) !== layer ||
+      prefix.readUInt32LE(base + 4) !== 256 ||
+      layerOffset < previousEnd ||
+      layerOffset % 4096 !== 0 ||
+      prefix.subarray(base + 200, base + EXPERT_MAJOR_V2_LAYER_BYTES)
+        .some((byte) => byte !== 0)
+    ) {
+      return false;
+    }
+
+    let expectedRecordOffset = 0;
+    for (let role = 0; role < 3; role += 1) {
+      const component = base + EXPERT_MAJOR_V2_COMPONENT_OFFSET +
+        role * EXPERT_MAJOR_V2_COMPONENT_BYTES;
+      const type = qwen35MoeRoutedType(profile, layer, role);
+      const d0 = role < 2 ? 2048 : 512;
+      const d1 = role < 2 ? 512 : 2048;
+      const expertBytes = qwen35MoeExpertBytes(type, d0, d1);
+      if (
+        prefix.readUInt32LE(component) !== role ||
+        prefix.readUInt32LE(component + 4) !== type ||
+        prefix.readUInt32LE(component + 8) !== 3 ||
+        prefix.readUInt32LE(component + 12) !== 256 ||
+        Number(prefix.readBigUInt64LE(component + 16)) !== d0 ||
+        Number(prefix.readBigUInt64LE(component + 24)) !== d1 ||
+        Number(prefix.readBigUInt64LE(component + 32)) !== 256 ||
+        Number(prefix.readBigUInt64LE(component + 40)) !== expertBytes ||
+        Number(prefix.readBigUInt64LE(component + 48)) !== expectedRecordOffset
+      ) {
+        return false;
+      }
+      expectedRecordOffset += expertBytes;
+    }
+    if (
+      recordBytes !== expectedRecordOffset ||
+      layerBytes !== recordBytes * 256 ||
+      layerOffset + layerBytes > storeBytes
+    ) {
+      return false;
+    }
+    previousEnd = layerOffset + layerBytes;
+  }
+  return previousEnd === storeBytes;
+}
+
 function expertMajorStoreDescriptorMatches(descriptor: TensorDescriptor | undefined): boolean {
   return Boolean(descriptor
     && descriptor.type === GGML_TYPE.i8
@@ -807,8 +991,8 @@ const emptyHeader = {
 /**
  * Inspect the GGUF v3 header, metadata, and tensor directory required by the
  * current DS4 runtime. Tensor payloads are not mapped; Qwen additionally reads
- * the fixed 168-byte ExpertMajor header prefix so Hebrus Studio can reject the retired
- * GGML/Q4 store before attempting to launch the affine-only runtime.
+ * the complete ExpertMajor v2 manifest so Hebrus Studio can distinguish the
+ * pinned Affine4 and Q2_K_XL physical profiles before launching the runtime.
  */
 export async function inspectDs4Gguf(filePath: string): Promise<Ds4GgufCompatibility> {
   let handle: FileHandle | null = null;
@@ -977,7 +1161,16 @@ export async function inspectDs4Gguf(filePath: string): Promise<Ds4GgufCompatibi
     }
 
     if (isQwen35Moe) {
-      const invalidValues = qwenMetadataContractInvalidKeys(metadata);
+      const qwenProfile = qwen35MoeQuantProfile(tensors);
+      if (!qwenProfile) {
+        return result(header, {
+          code: "missing_tensor_signature",
+          message: "This Qwen3.6 GGUF is neither the pinned Affine4 nor Q2_K_XL Hebrus profile.",
+          invalidKeys: ["token_embd.weight", "output.weight"]
+        });
+      }
+
+      const invalidValues = qwenMetadataContractInvalidKeys(metadata, qwenProfile);
       if (invalidValues.length > 0) {
         return result(header, {
           code: "invalid_metadata_type",
@@ -986,7 +1179,9 @@ export async function inspectDs4Gguf(filePath: string): Promise<Ds4GgufCompatibi
         });
       }
 
-      const qwenTensorLayout = QWEN35MOE_NATIVE_TENSOR_LAYOUT;
+      const qwenTensorLayout = qwenProfile === "q2-k-xl"
+        ? QWEN35MOE_Q2_K_XL_NATIVE_TENSOR_LAYOUT
+        : QWEN35MOE_AFFINE4_NATIVE_TENSOR_LAYOUT;
       const missingTensors = [...qwenTensorLayout.keys()].filter((name) => !tensors.has(name));
       if (missingTensors.length > 0) {
         return result(header, {
@@ -1009,7 +1204,10 @@ export async function inspectDs4Gguf(filePath: string): Promise<Ds4GgufCompatibi
       }
 
       const qwenStore = tensors.get(expertMajorV2Tensor);
-      if (qwenStore?.dimensions[0] !== DS4_QWEN35MOE_EXPERT_STORE_BYTES) {
+      const expectedStoreBytes = qwenProfile === "q2-k-xl"
+        ? DS4_QWEN35MOE_Q2_K_XL_EXPERT_STORE_BYTES
+        : DS4_QWEN35MOE_AFFINE4_EXPERT_STORE_BYTES;
+      if (qwenStore?.dimensions[0] !== expectedStoreBytes) {
         return result(header, {
           code: "missing_tensor_signature",
           message: "This Qwen3.6 GGUF has an incompatible ExpertMajor v2 routed-store extent.",
@@ -1023,25 +1221,22 @@ export async function inspectDs4Gguf(filePath: string): Promise<Ds4GgufCompatibi
       const dataStart = alignUp(cursor.position, dataAlignment);
       const qwenStoreOffset = dataStart + (qwenStore?.offset ?? 0);
       if (!Number.isSafeInteger(qwenStoreOffset) ||
-          qwenStoreOffset > file.size - EXPERT_MAJOR_V2_HEADER_PROBE_BYTES) {
+          qwenStoreOffset > file.size - EXPERT_MAJOR_V2_QWEN_PROBE_BYTES) {
         return result(header, {
           code: "missing_tensor_signature",
           message: "This Qwen3.6 GGUF has a truncated ExpertMajor v2 manifest.",
           invalidKeys: [expertMajorV2Tensor]
         });
       }
-      const storeHeader = Buffer.allocUnsafe(EXPERT_MAJOR_V2_HEADER_PROBE_BYTES);
+      const storeHeader = Buffer.allocUnsafe(EXPERT_MAJOR_V2_QWEN_PROBE_BYTES);
       const { bytesRead } = await handle.read(
         storeHeader, 0, storeHeader.length, qwenStoreOffset
       );
-      const affineStore = bytesRead === storeHeader.length &&
-        storeHeader.subarray(0, 8).toString("ascii") === EXPERT_MAJOR_V2_MAGIC &&
-        storeHeader.readUInt32LE(160) === EXPERT_MAJOR_STORAGE_MLX_AFFINE4 &&
-        storeHeader.readUInt32LE(164) === EXPERT_MAJOR_MLX_GROUP_SIZE;
-      if (!affineStore) {
+      if (bytesRead !== storeHeader.length ||
+          !qwen35MoeStoreManifestMatches(storeHeader, qwenProfile, expectedStoreBytes)) {
         return result(header, {
           code: "missing_tensor_signature",
-          message: "Qwen3.6 now requires the ExpertMajor v2 MLX affine4/group-64 payload; the retired GGML/Q4 store is not runnable.",
+          message: `This Qwen3.6 GGUF does not contain the pinned ${qwenProfile === "q2-k-xl" ? "Q2_K_XL" : "MLX Affine4/group-64"} ExpertMajor v2 manifest.`,
           invalidKeys: [expertMajorV2Tensor]
         });
       }
